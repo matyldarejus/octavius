@@ -1,4 +1,4 @@
-# Configuration
+# YAML Configuration
 
 ## Usage
 
@@ -91,6 +91,32 @@ Please note disabling a particle entirely may have unintended consequences: for 
 
 `MU`: the mean molecular weight, used for the virial temperature scaling relation (default: `0.6`).
 
+## Radio Parameters
+
+These set the 1.4 GHz radio luminosities `L_radio_sf` and `L_radio_agn` (Thomas et al. 2021).
+
+`sfr_massive_star_fraction`: the fraction of the star formation rate forming stars more massive than 5 $M_\odot$, which sets the radio emission from star formation (default: `0.290`, for a Chabrier 2003 IMF from 0.1 to 100 $M_\odot$).
+
+`jet_bh_mass_min`: the black hole mass, in $M_\odot$, above which black holes can have jets and contribute to `L_radio_agn` (default: `1.0e8`).
+
+`jet_fedd_max`: the Eddington fraction below which (and above zero) black holes have jets (default: `0.02`).
+
+## X-ray Parameters
+
+These set the haloes' X-ray properties in the catalogue, and the X-ray luminosities recorded with moxha's spectral fits (see [Mock X-ray Observations](xray.md)).
+
+`lx_bands`: the energy bands, as a list of `[emin, emax]` in keV (default: `[[0.5, 2.0]]`). The catalogue has a column `Lx_{emin}_{emax}keV` for each.
+
+`lx_frame`: for moxha's spectral fits, `REST` for luminosities emitted within the bands in the source's frame (K-corrected), or `OBSERVED` for luminosities within the bands as observed (default: `REST`). The catalogue luminosities are always rest frame.
+
+`xray_temperature_min`: the temperature, in $K$, above which gas counts as X-ray emitting (default: `2.0e5`).
+
+`xray_density_max`: the density, in proton masses per cm$^3$, below which gas counts as X-ray emitting (default: `0.01`); star-forming and wind particles never do.
+
+`xray_solar_metallicity`: the solar metallicity converting metal mass fractions for the APEC emissivities (default: `0.01295`, as yt and pyXSIM use).
+
+`xray_tsl_temperature_min`: the temperature, in $K$, above which X-ray emitting gas enters the spectroscopic-like temperature (default: `5.8e6`, i.e. 0.5 keV).
+
 ## FOF6D Parameters
 
 `b`: the scaling factor used to determine the position-space linking length, which is defined as $b \times \lambda$, where $\lambda$ is the mean interparticle separation (default: `0.02`).
@@ -130,9 +156,9 @@ Only used when `halo_id_source` is `FOF` (or `SNAP_OR_FOF` and the snapshot has 
 
 `bands`: the FSPS-supported bands in which to compute magnitudes. Please run `fsps.list_filters()` to see the list of available options, or inspect the datasets in the Octavius photometry data file. For filters with multiple bands, e.g. `sdss_u`, `sdss_v` you can simply specify `sdss` and all of its bands will be run. The `v` filter is always enabled for $A_v$ computation. Furthermore, you can specify `all` for magnitudes in all available bands, or `uvoir` for magnitudes in all bands bluewards of five microns. (default: `["all"]`)
 
-`photometry_table_path`: the filepath to the Octavius photometry HDF5 datafile (can be left blank if not running photometry).
+`photometry_table_path`: the filepath to an Octavius photometry HDF5 datafile. If left blank, the Chabrier (2003) IMF table shipped with Octavius is used.
 
-`extinction_law`: Specify the extinction law to use. Octavius currently supports `POWER_LAW`, `CALZETTI`, `CONROY`, `CARDELLI`, `SMC`, `LMC`. In addition, two composite extinction laws are provided: `MIX_CALZ_MW` uses Cardelli for galaxies with $\log_{10}(\mathrm{sSFR}) < 0.1 \, \mathrm{Gyr}^{-1}$, Calzetti for $\log_{10}(\mathrm{sSFR}) > 1.0 \, \mathrm{Gyr}^{-1}$, and a linear mix in between; `COMPOSITE` adds a further metallicity dependence, using `MIX_CALZ_MW` for $Z > Z_{\odot}$, `SMC` for $Z < 0.1 Z_{\odot}$, and a linear combination in between. (default: `COMPOSITE`).
+`extinction_law`: Specify the extinction law to use. Octavius currently supports `POWER_LAW`, `CALZETTI`, `CONROY`, `CARDELLI`, `SMC`, `LMC`. In addition, two composite extinction laws are provided: `MIX_CALZ_MW` uses Cardelli for galaxies with $\log_{10}(\mathrm{sSFR}) < 0.1 \, \mathrm{Gyr}^{-1}$, Calzetti for $\log_{10}(\mathrm{sSFR}) > 1.0 \, \mathrm{Gyr}^{-1}$, and a linear mix in between; `COMPOSITE` adds a further metallicity dependence, using `MIX_CALZ_MW` for $Z > Z_{\odot}$, `SMC` for $Z < 0.1 Z_{\odot}$, and a linear combination in between. `GRAIN_BINS` computes the extinction from the snapshot's own dust grain-size bins with no assumed curve, for simulations that have them (see [photometry](../features/photometry.md)). (default: `COMPOSITE`).
 
 `viewing_axis`: Specifies the Cartesian axis along which galaxies are viewed (options: `X`, `Y`, `Z`).
 

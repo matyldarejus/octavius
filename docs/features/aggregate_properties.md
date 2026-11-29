@@ -128,6 +128,12 @@ Black holes:
 
 - `smbh_mdot`: the accretion rate of the most massive black hole.
 
+Radio:
+
+- `L_radio_sf`: the 1.4 GHz radio luminosity from star formation, in W/Hz, following Thomas et al. (2021): the non-thermal and thermal emission of Condon (1992), proportional to the rate of forming stars more massive than 5 $M_\odot$, taken as `sfr_massive_star_fraction` times `sfr`.
+
+- `L_radio_agn`: the 1.4 GHz core radio luminosity of black holes with jets, in W/Hz, following Thomas et al. (2021): $\nu P_\nu = 10^{30} (\dot{M}_{\rm BH} / 4 \times 10^{17}\,{\rm g\,s^{-1}})^{17/12}$ erg/s (Körding et al. 2008), summed over the black holes with $M_{\rm BH} >$ `jet_bh_mass_min` and $0 < f_{\rm Edd} <$ `jet_fedd_max`. $\dot{M}_{\rm BH}$ is the snapshot's instantaneous accretion rate, whereas Thomas et al. averaged it over the past 50 Myr, so expect more scatter.
+
 ### Halo outputs
 
 Gas properties are also computed for the halo CGM, which is defined as being gas with density below `nH_lim` in the configuration file:
@@ -141,6 +147,14 @@ Gas properties are also computed for the halo CGM, which is defined as being gas
 - `temperature_gas_mass_weighted_cgm`: the CGM mass-weighted temperature.
 
 - `temperature_gas_metal_weighted_cgm`: the metallicity-weighted temperature.
+
+X-ray properties are computed for the halo's X-ray emitting gas: gas hotter than `xray_temperature_min`, less dense than `xray_density_max`, not star-forming, and not a wind particle (where the snapshot records winds). The emission uses the APEC emissivities of yt's `apec_emissivity_v3.h5` table (shipped with Octavius), as pyXSIM uses for mock X-ray photons, for fully ionised gas:
+
+- `Lx_{emin}_{emax}keV`: the rest-frame X-ray luminosity, in erg/s, in each band of `lx_bands` (e.g. `Lx_0.5_2keV`), $\sum n_e n_H V \left[\epsilon_{\rm prim}(T) + (Z / Z_\odot)\,\epsilon_{\rm metals}(T)\right]$.
+
+- `temperature_xray_weighted`: the temperature weighted by the X-ray luminosity in the first band.
+
+- `temperature_spectroscopic_like`: the spectroscopic-like temperature $\sum m \rho T^{1/4} / \sum m \rho T^{-3/4}$ (Mazzotta et al. 2004) of the X-ray emitting gas above `xray_tsl_temperature_min`, which approximates the temperature a spectral fit would give.
 
 (local-environment-properties)=
 ## Local Environment Properties

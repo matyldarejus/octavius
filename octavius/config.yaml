@@ -34,6 +34,12 @@ physics:
   MU:     0.6  # mean mass per-particle (gas)
 
 
+radio:  # 1.4 GHz radio luminosities L_radio_sf and L_radio_agn, following Thomas et al. (2021)
+  sfr_massive_star_fraction:  0.290     # fraction of the SFR forming stars >= 5 Msun (Chabrier 2003 IMF)
+  jet_bh_mass_min:            1.0e+8    # Msun; black holes above this mass with 0 < f_Edd < jet_fedd_max have jets
+  jet_fedd_max:               0.02
+
+
 fof6d:
   b:                0.02                    # position-space linking length = b * mean_interparticle_separation
   velocity_factor:  1                       # velocity-space linking length = velocity_factor * local_velocity_dispersion
@@ -62,8 +68,8 @@ properties:
 
 photometry:
   bands:                      ["sdss", "all", "v"]  # auto expands filters (e.g. "sdss" will give sdss_u, sdss_g etc)
-  photometry_table_path:      /path/to/photometry_table.hdf5
-  extinction_law:             COMPOSITE
+  photometry_table_path:      # leave blank for the Chabrier (2003) IMF table shipped with Octavius
+  extinction_law:             COMPOSITE  # GRAIN_BINS: from the snapshot's grain-size bins (KIARA), no assumed curve
   viewing_axis:               Z
   use_dust:                   true
   use_cosmic_extinction:      true
@@ -71,6 +77,15 @@ photometry:
   kernel_type:                CUBIC
   power_law_alpha:            1.0
   split_age:                  0.01  # Gyr
+
+
+xray:  # X-ray luminosities: of each halo's hot gas (rest frame), and of moxha's fitted annuli
+  lx_bands:   [[0.5, 2.0]]  # [emin, emax] in keV, as many as wanted; plain integrals of the emission spectrum
+  lx_frame:   REST          # for moxha's spectral fits: REST (emitted between the energies, K-corrected) or OBSERVED
+  xray_temperature_min:     2.0e+5    # K; gas counts as X-ray emitting if hotter than this,
+  xray_density_max:         0.01      # less dense than this (proton masses per cm^3), not star-forming nor a wind
+  xray_solar_metallicity:   0.01295   # Z_sun for the APEC emissivities, as yt and pyXSIM use
+  xray_tsl_temperature_min: 5.8e+6    # K (0.5 keV); hot gas above this enters the spectroscopic-like temperature
 
 
 line_absorption:

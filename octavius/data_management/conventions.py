@@ -29,10 +29,12 @@ CONFIG_FIELDS = frozenset(
     {
         "thresholds",
         "physics",
+        "radio",
         "fof6d",
         "fof_haloes",
         "properties",
         "photometry",
+        "xray",
         "line_absorption",
         "parallelism",
         "logging",
@@ -54,7 +56,9 @@ VALID_SIM_TYPES = frozenset({"SIMBA", "SIMBA-C", "SWIFT-KIARA", "SWIFT-EAGLE", "
 VALID_HALO_CATS = frozenset({"SNAPSHOT", "AHF", "HBT-HERONS", "SUBFIND", "FOF", "SNAP_OR_FOF"})
 FOF_HALO_SOURCES = frozenset({"FOF", "SNAP_OR_FOF"})  # sources which may run the built-in FOF halo finder
 VALID_HALO_CENTRES = frozenset({"MIN_POT", "COM"})
-VALID_EXT_LAWS = frozenset({"COMPOSITE", "POWER_LAW", "CARDELLI", "CONROY", "CALZETTI", "MIX_CALZ_MW", "SMC", "LMC"})
+VALID_EXT_LAWS = frozenset(
+    {"COMPOSITE", "POWER_LAW", "CARDELLI", "CONROY", "CALZETTI", "MIX_CALZ_MW", "SMC", "LMC", "GRAIN_BINS"}
+)
 VALID_KERNELS = frozenset(["CUBIC", "QUINTIC"])
 VALID_VIEW_AXES = frozenset({"X", "Y", "Z"})
 BARYONIC_PTYPES = frozenset({"gas", "star", "bh"})
@@ -109,6 +113,13 @@ ALWAYS_POSITIVE = frozenset(
         "interpolation_bins",
         "aperture_size",
         "virial_factors",
+        "sfr_massive_star_fraction",
+        "jet_bh_mass_min",
+        "jet_fedd_max",
+        "xray_temperature_min",
+        "xray_density_max",
+        "xray_solar_metallicity",
+        "xray_tsl_temperature_min",
         "n_azimuth",
         "absorption_chunk_size",
         "n_random_los",
@@ -120,7 +131,10 @@ ALWAYS_POSITIVE = frozenset(
     }
 )
 
+VALID_LX_FRAMES = frozenset({"REST", "OBSERVED"})
+
 VALID_ENTRIES: dict[str, frozenset[str]] = {
+    "lx_frame": VALID_LX_FRAMES,
     "simulation_type": VALID_SIM_TYPES,
     "halo_id_source": VALID_HALO_CATS,
     "extinction_law": VALID_EXT_LAWS,
@@ -201,6 +215,10 @@ class OctaviusConfig:
     FRAD: float = 0.1
     MU: float = 0.6
 
+    sfr_massive_star_fraction: float = 0.290  # SFR in stars >= 5 Msun / total SFR (Chabrier 2003 IMF, 0.1-100 Msun)
+    jet_bh_mass_min: float = 1.0e8  # Msun; black holes counted as radio AGN (jets) above this mass...
+    jet_fedd_max: float = 0.02  # ...and with 0 < f_Edd below this (Thomas et al. 2021)
+
     radial_quantiles: dict[str, float] = field(
         default_factory=lambda: {
             "r20": 0.2,
@@ -233,6 +251,13 @@ class OctaviusConfig:
     power_law_alpha: float = 1.0
     split_age: float = 0.01
     _keep_spectra: bool = False  # used for standalone photometry, not in YAML file
+
+    lx_bands: list[list[float]] = field(default_factory=lambda: [[0.5, 2.0]])  # keV: catalogue and spectral-fit bands
+    lx_frame: str = "REST"  # spectral fits; REST: emitted between the energies (K-corrected); OBSERVED: observed
+    xray_temperature_min: float = 2.0e5  # K; X-ray emitting gas is hotter than this...
+    xray_density_max: float = 0.01  # ...less dense than this (in proton masses per cm^3), not star-forming nor a wind
+    xray_solar_metallicity: float = 0.01295  # Z_sun converting metal mass fractions for the APEC table (as yt, pyXSIM)
+    xray_tsl_temperature_min: float = 5.8e6  # K (0.5 keV); only hotter gas enters the spectroscopic-like temperature
 
     absorption_sample_path: Path | None = None
     absorption_los_path: Path | None = None
@@ -296,6 +321,10 @@ class OctaviusConfig:
                     f"'{user_entered}' is not a valid choice; please select from {', '.join(valid_entries)}."
                 )
 
+        for band in self.lx_bands:
+            if len(band) != 2 or not 0 < band[0] < band[1]:
+                raise ValueError(f"'lx_bands' entries must be [emin, emax] with 0 < emin < emax (keV), not {band}.")
+
         if self.halo_attach_ptypes is not None:
             invalid = set(self.halo_attach_ptypes) - BARYONIC_PTYPES
             if invalid:
@@ -339,6 +368,12 @@ class OctaviusConfig:
         if self.write_halo_ids and sim_prefix == "TNG":
             raise ValueError("'write_halo_ids' is not supported for TNG, whose snapshots have no halo ID datasets.")
 
+        # without a photometry table of their own, users get the Chabrier (2003) IMF table shipped with Octavius
+        if self.stages.get("photometry", False) and self.photometry_table_path is None:
+            from ..photometry.photometry_tables import DEFAULT_PHOTOMETRY_TABLE  # avoid circular import
+
+            object.__setattr__(self, "photometry_table_path", DEFAULT_PHOTOMETRY_TABLE)
+
         # HACK: auto-expand photometry bands for user convenience
         if self.stages.get("photometry", False) and self.photometry_table_path is not None:
             from ..photometry.photometry_tables import resolve_band_names, read_filter_names  # avoid circular import
@@ -366,6 +401,15 @@ class OctaviusConfig:
             raise ValueError(
                 "'absorption_voigt_b_bounds' lower bound must be 0 (set from the thermal width) or positive."
             )
+
+    @property
+    def lx_band_names(self) -> list[str]:
+        """
+        Names of the X-ray luminosity bands, e.g. "0.5_2" for [0.5, 2.0] keV (giving the catalogue column Lx_0.5_2keV).
+
+        AI-generated: claude-opus-5-5
+        """
+        return [f"{emin:g}_{emax:g}" for emin, emax in self.lx_bands]
 
     @classmethod
     def from_yaml(cls, config_path: Path | str, **overrides: Any) -> OctaviusConfig:
@@ -439,7 +483,7 @@ class OctaviusConfig:
 
         stages = dict(flat.get("stages", {}))
         table_path = flat.get("photometry_table_path")
-        if stages.get("photometry", False) and (table_path is None or not Path(table_path).expanduser().exists()):
+        if stages.get("photometry", False) and table_path is not None and not Path(table_path).expanduser().exists():
             logger.warning(f"Photometry table {table_path} not found; turning off the photometry stage.")
             stages["photometry"] = False
             flat["stages"] = stages
@@ -527,6 +571,15 @@ class OctaviusConstants:
 
     # derived unit conversions
     G_VCIRC: float = codata.G.to(u.km**2 * u.kpc / (u.M_sun * u.s**2)).value
+    MSUN_PER_YR_TO_G_PER_S: float = (1 * u.M_sun / u.yr).to(u.g / u.s).value
+
+    # 1.4 GHz radio luminosity relations (Thomas et al. 2021, MNRAS 503, 3492)
+    RADIO_FREQUENCY_GHZ: float = 1.4
+    CONDON_NONTHERMAL_W_HZ: float = 5.3e21  # W/Hz per Msun/yr of SFR(>= 5 Msun) at 1 GHz, spectral index -0.8
+    CONDON_THERMAL_W_HZ: float = 5.5e20  # likewise for thermal emission, spectral index -0.1 (Condon 1992)
+    KORDING_POWER_ERG_S: float = 1.0e30  # core radio power nu * P_nu = 1e30 erg/s (Mdot / 4e17 g/s)^(17/12)
+    KORDING_MDOT_G_S: float = 4.0e17  # (Kording, Jester & Fender 2008)
+    KORDING_INDEX: float = 17 / 12
 
     # derived factors
     VIRIAL_TEMP_FACTOR: float = field(init=False)
@@ -578,6 +631,10 @@ class SimulationAttributes:
     omega_matter_z: float
     r200_factor: float
 
+    # dust grain-size bins (single-size bins), for snapshots that have them (e.g. KIARA)
+    dust_grain_radii: np.ndarray | None = None  # micron, one radius per bin, shared by all grain materials
+    dust_grain_density: float | None = None  # g/cm^3, the simulation's grain material density
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetUnits:
@@ -598,6 +655,8 @@ CODE_UNITS = {
     "mass_HI": DatasetUnits(unit=u.M_sun),  # solar masses
     "mass_H2": DatasetUnits(unit=u.M_sun),  # solar masses
     "dust_mass": DatasetUnits(unit=(u.M_sun)),  # solar masses
+    "dust_masses_carbonaceous": DatasetUnits(unit=(u.M_sun)),  # solar masses per grain-size bin
+    "dust_masses_silicate": DatasetUnits(unit=(u.M_sun)),
     "dust_mass_fractions": DatasetUnits(unit=(u.dimensionless_unscaled)),
     "species_HI": DatasetUnits(unit=u.dimensionless_unscaled),
     "species_H2": DatasetUnits(unit=u.dimensionless_unscaled),
@@ -615,6 +674,7 @@ CODE_UNITS = {
     "bhmass": DatasetUnits(unit=u.M_sun),  # solar masses
     "bhmdot": DatasetUnits(unit=(u.M_sun / u.yr)),  # solar masses/yr
     "smoothing_length": DatasetUnits(unit=u.kpc, a_exponent=1),  # ckpc
+    "wind_delay_time": DatasetUnits(unit=u.Gyr),  # time left as a decoupled wind particle (0 if not a wind)
 }
 
 # element symbols keyed by their full names (as SWIFT names its element columns), up to germanium to cover Chem5
@@ -682,6 +742,8 @@ DTYPES = {
     "vel": np.float64,
     "mass": np.float64,
     "dust_mass": np.float64,
+    "dust_masses_carbonaceous": np.float32,  # (n_gas, n_bins): float32 keeps the 2D bins light
+    "dust_masses_silicate": np.float32,
     "rho": np.float64,
     "internal_energy": np.float64,
     "sfr": np.float64,
@@ -693,6 +755,7 @@ DTYPES = {
     "bhmass": np.float64,
     "bhmdot": np.float64,
     "smoothing_length": np.float64,
+    "wind_delay_time": np.float64,
     # NOTE: external halo readers (AHF) sometimes store absurdly large integers for HIDs
     "HaloID": np.int64,
     "GalID": np.int64,
@@ -732,6 +795,7 @@ def gadget_unit_conversion_factor(dataset: str, h: float, a: float) -> float:
         "electron_abundance": (u.dimensionless_unscaled),
         "dust_mass": (1e10 * u.M_sun / h),
         "smoothing_length": (u.kpc * a / h),
+        "wind_delay_time": (u.kpc / (u.km / u.s) / h),  # GIZMO code time unit
     }
 
     snap_unit = conversions[dataset]
