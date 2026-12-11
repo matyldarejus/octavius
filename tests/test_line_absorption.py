@@ -63,6 +63,8 @@ from octavius.line_absorption.absorption_helpers import (
 from octavius.line_absorption.absorber_statistics import (
     absorber_systems,
     column_density_distribution,
+    jackknife_error,
+    jackknife_groups,
     path_length,
     sightline_path_lengths,
 )
@@ -1612,3 +1614,27 @@ def test_cddf_counts_selected_systems_per_bin_width_and_path_length():
     np.testing.assert_array_equal(cddf.n_saturated, [1, 0])
     assert cddf.path_length == 3.0  # sightline 1 has no systems but still adds its path length
     np.testing.assert_allclose(cddf.f, [3.0 / (9e12 * 3.0), 0.0])  # 3 systems / (dN = 1e13 - 1e12) / (dX = 3)
+
+
+def test_jackknife_error_leaves_out_one_group_at_a_time():
+    systems = AbsorberSystems(
+        log_column=np.full(3, 12.5), v=np.zeros(3), sightline=np.array([0, 1, 1]), saturated=np.zeros(3, dtype=bool)
+    )
+    error = jackknife_error(
+        systems=systems,
+        path_lengths=np.ones(3),
+        selection=np.ones(3, dtype=bool),
+        log_column_bins=[12.0, 13.0],
+        groups=np.array([0, 1, 2]),
+    )
+    np.testing.assert_allclose(error, [np.sqrt(1.0 / 3.0) / 9e12])
+
+
+def test_jackknife_groups_are_galaxies_or_cells_of_the_sky():
+    groups = jackknife_groups(
+        galaxy_idx=np.array([5, 5, -1, -1]),
+        pos=np.array([[0.0, 0.0], [0.0, 0.0], [10.0, 10.0], [990.0, 990.0]]),
+        boxsize=1000.0,
+        n_cells=4,
+    )
+    np.testing.assert_array_equal(groups, [5, 5, -1, -16])  # one galaxy, then the first and last of 16 cells

@@ -110,6 +110,53 @@ def column_density_distribution(
     )
 
 
+def jackknife_groups(*, galaxy_idx: np.ndarray, pos: np.ndarray, boxsize: float, n_cells: int = 4) -> np.ndarray:
+    """
+
+    Groups of sightlines for the jackknife; the sightlines around each galaxy form one group, labelled by the
+    galaxy, and sightlines with no galaxy are grouped into (n_cells x n_cells) sized cells of the plane of the sky,
+    labelled -1, -2, ... etc.
+
+    """
+    cell = np.clip((pos / boxsize * n_cells).astype(np.int64), 0, n_cells - 1)
+    return np.where(galaxy_idx >= 0, galaxy_idx, -1 - (cell[:, 0] * n_cells + cell[:, 1]))
+
+
+def jackknife_error(
+    *,
+    systems: AbsorberSystems,
+    path_lengths: np.ndarray,
+    selection: np.ndarray,
+    log_column_bins: list[float],
+    groups: np.ndarray,
+) -> np.ndarray:
+    """
+
+    Jacknife error on the CDDF of the selected sightlines, leaving out one group of sightlines at a time:
+
+    sigma^2 = (n - 1) / n * sum_k (f_k - mean f)^2 over the n groups among the selected sightlines.
+
+
+    """
+    labels = np.unique(groups[selection])
+    if len(labels) < 2:
+        raise ValueError("The jackknife needs at least two groups of sightlines.")
+
+    f = np.array(
+        [
+            column_density_distribution(
+                systems=systems,
+                path_lengths=path_lengths,
+                selection=selection & (groups != label),
+                log_column_bins=log_column_bins,
+            ).f
+            for label in labels
+        ]
+    )
+    n_groups = len(labels)
+    return np.sqrt((n_groups - 1) / n_groups * np.sum((f - f.mean(axis=0)) ** 2, axis=0))
+
+
 def _periodic_offset(dv: np.ndarray, vbox: float) -> np.ndarray:
     """
 
