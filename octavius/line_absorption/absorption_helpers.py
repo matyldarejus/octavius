@@ -249,6 +249,23 @@ class AbsorberSystems:
     saturated: np.ndarray  # flag for any components being saturated
 
 
+@dataclass(frozen=True, slots=True)
+class ColumnDensityDistribution:
+    """
+
+    Column density distribution function of the absorption systems on a selection of sightlines, for one line.
+
+
+    """
+
+    log_column_bins: np.ndarray  # bin edges in log10 cm^-2
+    counts: np.ndarray  # systems in each bin
+    n_saturated: np.ndarray  # of which with a saturated component
+    path_length: float  # total absorption path length dX of the selected sightlines
+    f: np.ndarray  # the number of systems in each log N bin / width of bin * path length
+    f_error: np.ndarray  # Poisson error on f
+
+
 def detect_gas_layout(*, simulation_type: str, n_metal_columns: int | None) -> GasLayout:
     """
 

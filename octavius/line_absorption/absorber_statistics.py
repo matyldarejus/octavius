@@ -9,7 +9,11 @@ import numpy as np
 
 # internal imports
 from .spectrum_processing import C_KMS
-from .absorption_helpers import AbsorberSystems, SightlineLineLists
+from .absorption_helpers import (
+    AbsorberSystems,
+    ColumnDensityDistribution,
+    SightlineLineLists,
+)
 
 
 def path_length(*, velocity_width: float | np.ndarray, redshift: float, e_z: float) -> float | np.ndarray:
@@ -72,6 +76,37 @@ def absorber_systems(
 
     return AbsorberSystems(
         log_column=np.log10(total[keep]), v=v_system[keep], sightline=sightline[keep], saturated=saturated[keep]
+    )
+
+
+def column_density_distribution(
+    *, systems: AbsorberSystems, path_lengths: np.ndarray, selection: np.ndarray, log_column_bins: list[float]
+) -> ColumnDensityDistribution:
+    """
+
+    CDDF f(N) = d^2 n / dN dX of the systems on the selected sightlines: the number of systems in each column
+    density bin, divided by the bin width in N and the total path length of the selected sightlines (including
+    those with no systems), with Poisson errors. Systems outside the bins are not counted.
+
+
+    """
+    if not np.any(selection):
+        raise ValueError("No sightlines are selected.")
+
+    bins = np.asarray(log_column_bins, dtype=np.float64)
+    chosen = selection[systems.sightline]  # switch from looking up sightlines to looking up systems
+    counts, _ = np.histogram(systems.log_column[chosen], bins=bins)
+    n_saturated, _ = np.histogram(systems.log_column[chosen & systems.saturated], bins=bins)
+
+    path_length = float(np.sum(path_lengths[selection]))
+    norm = np.diff(10.0**bins) * path_length  # dN dX of each bin
+    return ColumnDensityDistribution(
+        log_column_bins=bins,
+        counts=counts,
+        n_saturated=n_saturated,
+        path_length=path_length,
+        f=counts / norm,
+        f_error=np.sqrt(counts) / norm,
     )
 
 

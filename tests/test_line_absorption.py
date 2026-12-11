@@ -50,6 +50,7 @@ from octavius.line_absorption.absorption_helpers import (
     GAS_LAYOUTS,
     KERNEL_IDX,
     LOS_AXIS_IDX,
+    AbsorberSystems,
     LineConstants,
     SightlineLineLists,
     SightlineParams,
@@ -61,6 +62,7 @@ from octavius.line_absorption.absorption_helpers import (
 )
 from octavius.line_absorption.absorber_statistics import (
     absorber_systems,
+    column_density_distribution,
     path_length,
     sightline_path_lengths,
 )
@@ -1591,3 +1593,22 @@ def test_systems_sum_each_region_across_the_box_edge_within_the_window():
     np.testing.assert_allclose(systems.v, [0.0, 1000.0], atol=1e-9)  # 4990 and 10 average to 0, not 2500
     np.testing.assert_array_equal(systems.sightline, [0, 1])  # the system at 2500 is outside the window
     np.testing.assert_array_equal(systems.saturated, [True, False])  # one saturated component flags its system
+
+
+def test_cddf_counts_selected_systems_per_bin_width_and_path_length():
+    systems = AbsorberSystems(
+        log_column=np.array([12.2, 12.7, 13.2, 12.3]),
+        v=np.zeros(4),
+        sightline=np.array([0, 0, 2, 0]),
+        saturated=np.array([False, False, False, True]),
+    )
+    cddf = column_density_distribution(
+        systems=systems,
+        path_lengths=np.array([1.0, 2.0, 4.0]),
+        selection=np.array([True, True, False]),
+        log_column_bins=[12.0, 13.0, 14.0],
+    )
+    np.testing.assert_array_equal(cddf.counts, [3, 0])  # the system on sightline 2 is not selected
+    np.testing.assert_array_equal(cddf.n_saturated, [1, 0])
+    assert cddf.path_length == 3.0  # sightline 1 has no systems but still adds its path length
+    np.testing.assert_allclose(cddf.f, [3.0 / (9e12 * 3.0), 0.0])  # 3 systems / (dN = 1e13 - 1e12) / (dX = 3)
