@@ -59,6 +59,7 @@ from octavius.line_absorption.absorption_helpers import (
     detect_gas_layout,
     plane_axes,
 )
+from octavius.line_absorption.absorber_statistics import path_length, sightline_path_lengths
 from octavius.line_absorption.absorption_output import (
     absorption_output_path,
     _write_line_lists,
@@ -1547,3 +1548,20 @@ def test_analyser_fits_and_writes_next_to_the_catalogue(absorption_run, tmp_path
     path = absorption_output_path(snapshot_path=config.snapshot_path, output_dir=catalogue_path.parent)
     with h5py.File(path, "r") as f:
         assert len(f["OVI1031/voigt/los_offsets"]) == sightlines.n_los + 1
+
+
+# cddf
+
+
+def test_path_length_of_a_box_is_the_textbook_one():
+    redshift, e_z, hubble_0, length = 1.0, 1.7, 0.07, 50_000.0  # H0 in km/s/kpc, comoving length in kpc
+    vbox = hubble_0 * e_z * length / (1.0 + redshift)  # H(z) times the proper length
+    expected = hubble_0 / C_KMS * (1.0 + redshift) ** 2 * length  # (H0 / c) (1+z)^2 L
+    assert path_length(velocity_width=vbox, redshift=redshift, e_z=e_z) == pytest.approx(expected, rel=1e-12)
+
+
+def test_sightlines_without_a_galaxy_search_the_whole_box():
+    kwargs = {"gal_velocity": np.array([np.nan, 500.0]), "vbox": 5000.0, "redshift": 0.0, "e_z": 1.0}
+    window = sightline_path_lengths(half_width=600.0, **kwargs)
+    np.testing.assert_allclose(window[0] / window[1], 5000.0 / 1200.0)  # whole box against the +-600 km/s window
+    np.testing.assert_allclose(sightline_path_lengths(half_width=None, **kwargs), window[0])  # no window: both whole

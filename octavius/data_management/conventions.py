@@ -290,6 +290,9 @@ class OctaviusConfig:
     absorption_voigt_log_column_bounds: list[float] = field(default_factory=lambda: [12.0, 19.0])
     absorption_voigt_b_bounds: list[float] = field(default_factory=lambda: [0.0, 100.0])
     absorption_voigt_saturation_tau: float = 3.0
+    absorption_cddf_log_column_bins: list[float] = field(
+        default_factory=lambda: [11.0, 11.5, 12.0, 12.5, 13.0, 13.5, 14.0, 14.5, 15.0, 16.0, 17.0, 18.0]
+    )
 
     terminal_output_level: str = "INFO"
     keep_logs: bool = False
@@ -410,6 +413,10 @@ class OctaviusConfig:
             raise ValueError(
                 "'absorption_voigt_b_bounds' lower bound must be 0 (set from the thermal width) or positive."
             )
+
+        bins = self.absorption_cddf_log_column_bins
+        if len(bins) < 2 or np.any(np.diff(bins) <= 0.0):
+            raise ValueError("'absorption_cddf_log_column_bins' must be at least two and increasing.")
 
     @property
     def lx_band_names(self) -> list[str]:
