@@ -266,6 +266,26 @@ class ColumnDensityDistribution:
     f_error: np.ndarray  # Poisson error on f
 
 
+@dataclass(frozen=True, slots=True)
+class AbsorptionRun:
+    """
+
+    What the absorption statistics need from an absorption file: the sightlines, the Voigt line lists of every
+    fitted line, and the cosmology to turn velocities into path lengths.
+
+    These are then used for calculating statistics for a finished run.
+
+
+    """
+
+    sightlines: dict[str, np.ndarray]  # every field in the sightlines group, one row per sightline
+    line_lists: dict[str, SightlineLineLists]
+    redshift: float
+    e_z: float  # H(z) / H0
+    boxsize: float  # kpc a
+    vbox: float  # km/s
+
+
 def detect_gas_layout(*, simulation_type: str, n_metal_columns: int | None) -> GasLayout:
     """
 

@@ -71,6 +71,7 @@ from octavius.line_absorption.absorber_statistics import (
 from octavius.line_absorption.absorption_output import (
     absorption_output_path,
     _write_line_lists,
+    read_absorption_file,
     write_absorption_spectra,
 )
 from octavius.line_absorption.ion_tables import (
@@ -1297,6 +1298,11 @@ def test_absorption_output_read(absorption_run, tmp_path):
         offsets = f["OVI1031/voigt/los_offsets"][:]
         assert len(offsets) == sightlines.n_los + 1
         assert offsets[-1] == len(f["OVI1031/voigt/log_column"])
+        run = read_absorption_file(path=path)
+        np.testing.assert_array_equal(run.sightlines["galaxy_idx"], sightlines.galaxy_idx)
+        np.testing.assert_array_equal(run.line_lists["OVI1031"].n_components, line_lists[0]["OVI1031"].n_components)
+        np.testing.assert_allclose(run.line_lists["OVI1031"].components, line_lists[0]["OVI1031"].components)
+        assert run.e_z == pytest.approx(reader.simulation_attributes.E_z, rel=1e-6)
 
 
 # voigt fitting

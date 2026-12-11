@@ -19,13 +19,20 @@ if TYPE_CHECKING:
 from pathlib import Path
 
 # other packages
+from astropy import units as u
 import h5py
 import numpy as np
 
 # internal imports
 from ..data_management.conventions import OctaviusConfig
 from ..data_management.pack_catalogue_data import write_catalogue_headers
-from .absorption_helpers import SightlineParticles, Sightlines, SightlineSpectra, SightlineLineLists
+from .absorption_helpers import (
+    AbsorptionRun,
+    SightlineParticles,
+    Sightlines,
+    SightlineSpectra,
+    SightlineLineLists,
+)
 from .line_profiles import expand_line_names, load_line_table
 
 ABSORPTION_FORMAT_VERSION = 1
@@ -144,6 +151,26 @@ def write_absorption_spectra(
     )
 
 
+def read_absorption_file(*, path: Path) -> AbsorptionRun:
+    """
+
+    Reads the sightlines, the cosmology and the Voigt line lists of every fitted line from an absorption
+    file. The spectra themselves are not loaded.
+
+    """
+    with h5py.File(path, "r") as f:
+        header = f["header"]
+        hubble_0 = u.Quantity(100.0 * float(header["h"][()]), "km / (s Mpc)").to_value("1 / s")
+        return AbsorptionRun(
+            sightlines={name: dataset[:] for name, dataset in f["sightlines"].items()},
+            line_lists={name: _read_line_lists(group=f[name]["voigt"]) for name in f if "voigt" in f[name]},
+            redshift=float(header["redshift"][()]),
+            e_z=float(header["Hz"][()]) / hubble_0,
+            boxsize=float(header["boxsize"][()]),
+            vbox=float(f.attrs["vbox"]),
+        )
+
+
 def _write_line_lists(*, group: h5py.Group, line_lists: list[SightlineLineLists]) -> None:
     """
 
@@ -171,3 +198,24 @@ def _write_line_lists(*, group: h5py.Group, line_lists: list[SightlineLineLists]
     n_regions = np.concatenate([line_list.n_regions for line_list in line_lists])
     group.create_dataset("los_offsets", data=np.concatenate(([0], np.cumsum(n_components))))
     group.create_dataset("region_offsets", data=np.concatenate(([0], np.cumsum(n_regions))))
+
+
+def _read_line_lists(*, group: h5py.Group) -> SightlineLineLists:
+    """
+
+    Rebuilds the line lists written by _write_line_lsits, turning the offsets back into counts per sightline.
+
+
+    """
+    fields = ("log_column", "b", "v")
+    return SightlineLineLists(
+        components=np.column_stack([group[field][:] for field in fields]),
+        errors=np.column_stack([group[f"{field}_error"][:] for field in fields]),
+        equivalent_width=group["equivalent_width"][:],
+        reduced_chisq=group["reduced_chisq"][:],
+        saturated=group["saturated"][:],
+        region=group["region"][:],
+        regions=group["regions"][:],
+        n_components=np.diff(group["los_offsets"][:]),
+        n_regions=np.diff(group["region_offsets"][:]),
+    )
