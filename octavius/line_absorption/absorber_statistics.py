@@ -9,6 +9,7 @@ import numpy as np
 
 # internal imports
 from .spectrum_processing import C_KMS
+from .absorption_helpers import AbsorberSystems, SightlineLineLists
 
 
 def path_length(*, velocity_width: float | np.ndarray, redshift: float, e_z: float) -> float | np.ndarray:
@@ -37,3 +38,47 @@ def sightline_path_lengths(
     width = np.full(len(gal_velocity), vbox if half_width is None else min(2.0 * half_width, vbox))
     width[np.isnan(gal_velocity)] = vbox
     return path_length(velocity_width=width, redshift=redshift, e_z=e_z)
+
+
+def absorber_systems(
+    *, line_lists: SightlineLineLists, gal_velocity: np.ndarray, vbox: float, half_width: float | None
+) -> AbsorberSystems:
+    """
+
+    Sums the fitted components of each absorption region into one system at the column-weighted mean velocity of
+    its components, and keeps the systems within the half_width window of their sightline's galaxy (all of them on
+    sightlines with no galaxy, or with no window). A system is considered as saturated if any of its components is.
+
+
+    """
+    # build the key for each sightline + region pair
+    sightline = np.repeat(np.arange(len(line_lists.n_components)), line_lists.n_components)
+    key = sightline * int(line_lists.n_regions.max(initial=1)) + line_lists.region  # one value per region
+    _, first, group = np.unique(key, return_index=True, return_inverse=True)
+
+    # get the components and handle periodic wrapping
+    column = 10.0 ** line_lists.components[:, 0]
+    v = line_lists.components[:, 2]
+    total = np.bincount(group, weights=column)
+    offset = _periodic_offset(v - v[first][group], vbox)  # unwrap each region around its first component
+    v_system = (v[first] + np.bincount(group, weights=column * offset) / total) % vbox
+    saturated = np.bincount(group, weights=line_lists.saturated.astype(float)) > 0
+    sightline = sightline[first]
+
+    keep = np.ones(len(first), dtype=bool)
+    if half_width is not None:
+        galaxy = gal_velocity[sightline]
+        keep = np.isnan(galaxy) | (np.abs(_periodic_offset(v_system - galaxy, vbox)) <= half_width)
+
+    return AbsorberSystems(
+        log_column=np.log10(total[keep]), v=v_system[keep], sightline=sightline[keep], saturated=saturated[keep]
+    )
+
+
+def _periodic_offset(dv: np.ndarray, vbox: float) -> np.ndarray:
+    """
+
+    Velocity differences taken the short way round the box, in [-vbox / 2, vbox /2].
+
+    """
+    return (dv + 0.5 * vbox) % vbox - 0.5 * vbox

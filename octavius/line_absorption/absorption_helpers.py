@@ -235,6 +235,20 @@ class SightlineLineLists:
     n_regions: np.ndarray
 
 
+@dataclass(frozen=True, slots=True)
+class AbsorberSystems:
+    """
+
+    Absorption systems of one sightline set and line: the fitted components of each region summed together.
+
+    """
+
+    log_column: np.ndarray  # log10 of the summed column, in cm^-2
+    v: np.ndarray  # km/s, column-weighted mean velocity of the components
+    sightline: np.ndarray  # index of the system's sightline within its set
+    saturated: np.ndarray  # flag for any components being saturated
+
+
 def detect_gas_layout(*, simulation_type: str, n_metal_columns: int | None) -> GasLayout:
     """
 

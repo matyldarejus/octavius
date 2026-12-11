@@ -59,7 +59,11 @@ from octavius.line_absorption.absorption_helpers import (
     detect_gas_layout,
     plane_axes,
 )
-from octavius.line_absorption.absorber_statistics import path_length, sightline_path_lengths
+from octavius.line_absorption.absorber_statistics import (
+    absorber_systems,
+    path_length,
+    sightline_path_lengths,
+)
 from octavius.line_absorption.absorption_output import (
     absorption_output_path,
     _write_line_lists,
@@ -1565,3 +1569,25 @@ def test_sightlines_without_a_galaxy_search_the_whole_box():
     window = sightline_path_lengths(half_width=600.0, **kwargs)
     np.testing.assert_allclose(window[0] / window[1], 5000.0 / 1200.0)  # whole box against the +-600 km/s window
     np.testing.assert_allclose(sightline_path_lengths(half_width=None, **kwargs), window[0])  # no window: both whole
+
+
+def test_systems_sum_each_region_across_the_box_edge_within_the_window():
+    line_lists = SightlineLineLists(  # sightline 0: a region across the box edge and a far one; sightline 1: no galaxy
+        components=np.array([[13.0, 20.0, 4990.0], [13.0, 20.0, 10.0], [12.5, 20.0, 2500.0], [13.0, 20.0, 1000.0]]),
+        errors=np.zeros((4, 3)),
+        equivalent_width=np.zeros(4),
+        reduced_chisq=np.ones(4),
+        saturated=np.array([False, True, False, False]),
+        region=np.array([0, 0, 1, 0]),
+        regions=np.zeros((3, 2), dtype=np.int64),
+        n_components=np.array([3, 1]),
+        n_regions=np.array([2, 1]),
+    )
+    systems = absorber_systems(
+        line_lists=line_lists, gal_velocity=np.array([0.0, np.nan]), vbox=5000.0, half_width=600.0
+    )
+
+    np.testing.assert_allclose(systems.log_column, [13.0 + np.log10(2.0), 13.0])  # two equal components add up
+    np.testing.assert_allclose(systems.v, [0.0, 1000.0], atol=1e-9)  # 4990 and 10 average to 0, not 2500
+    np.testing.assert_array_equal(systems.sightline, [0, 1])  # the system at 2500 is outside the window
+    np.testing.assert_array_equal(systems.saturated, [True, False])  # one saturated component flags its system
