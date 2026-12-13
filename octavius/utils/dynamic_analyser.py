@@ -411,6 +411,7 @@ class OctaviusAnalyser:
         from ..line_absorption.absorption_helpers import LOS_AXIS_IDX, SampleEntries
         from ..line_absorption.absorption_output import absorption_output_path, write_absorption_spectra
         from ..line_absorption.voigt_fitting import run_voigt_fitting
+        from ..run_octavius import get_mpi_communicator
 
         # the reader's snapshot may override the config's, and the remaining direct snapshot reads use the config
         config = replace(self._config, snapshot_path=self._reader.snapshot_path)
@@ -441,21 +442,25 @@ class OctaviusAnalyser:
         results = run_absorption(config=config, reader=self._reader, catalogue=self._catalogue, entries=entries)
 
         # optionally run the fitter
-        line_lists = run_voigt_fitting(config=config, results=results) if config.absorption_voigt_fit else None
+        comm = get_mpi_communicator()
+        line_lists = (
+            run_voigt_fitting(config=config, results=results, comm=comm) if config.absorption_voigt_fit else None
+        )
 
         if path is None:
             path = absorption_output_path(
                 snapshot_path=self._reader.snapshot_path, output_dir=self._catalogue._cat.parent
             )
-        write_absorption_spectra(
-            path=path,
-            results=results,
-            config=config,
-            internals=self._internals,
-            sim_attrs=self._reader.simulation_attributes,
-            line_lists=line_lists,
-        )
-        logger.info(f"Wrote absorption spectra{' and Voigt fits' if line_lists is not None else ''} to {path}.")
+        if comm is None or comm.Get_rank() == 0:
+            write_absorption_spectra(
+                path=path,
+                results=results,
+                config=config,
+                internals=self._internals,
+                sim_attrs=self._reader.simulation_attributes,
+                line_lists=line_lists,
+            )
+            logger.info(f"Wrote absorption spectra{' and Voigt fits' if line_lists is not None else ''} to {path}.")
         return results
 
     def compute_ptype_specific_properties(self, group_indices: list[int] | np.ndarray, group_type: str) -> StageResult:

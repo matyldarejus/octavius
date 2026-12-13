@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..data_management import OctaviusConfig
+    from mpi4py.MPI import Comm
 
 # default libraries
 import math
@@ -642,7 +643,10 @@ def fit_sightline(
 
 
 def run_voigt_fitting(
-    *, config: OctaviusConfig, results: list[tuple[Sightlines, SightlineParticles, dict[str, SightlineSpectra]]]
+    *,
+    config: OctaviusConfig,
+    results: list[tuple[Sightlines, SightlineParticles, dict[str, SightlineSpectra]]],
+    comm: Comm | None = None,
 ) -> list[dict[str, SightlineLineLists]]:
     """
 
@@ -656,25 +660,32 @@ def run_voigt_fitting(
     start = time.perf_counter()
     lines = load_line_table()
     line_lists = [
-        {name: _fit_spectra(spectra=spectra[name], transition=lines[name], config=config) for name in spectra}
+        {
+            name: _fit_spectra(spectra=spectra[name], transition=lines[name], config=config, comm=comm)
+            for name in spectra
+        }
         for _, _, spectra in results
     ]
+    n_ranks = comm.Get_size() if comm is not None else 1
     n_components = sum(int(fitted.n_components.sum()) for by_line in line_lists for fitted in by_line.values())
-    logger.info(f"Fitted {n_components} Voigt components in {time.perf_counter() - start:.1f} s.")
+    logger.info(f"Fitted {n_components} Voigt components in {time.perf_counter() - start:.1f} s on {n_ranks} ranks.")
     return line_lists
 
 
-def _fit_spectra(*, spectra: SightlineSpectra, transition: Transition, config: OctaviusConfig) -> SightlineLineLists:
+def _fit_spectra(
+    *, spectra: SightlineSpectra, transition: Transition, config: OctaviusConfig, comm: Comm | None
+) -> SightlineLineLists:
     """
 
     Fits every sightline of one set for one line, with the noise of standard deviation 1 / SNR added in
     run_absorption, and the LSF kernel that the flux was originally convolved with.
 
     """
+    rank, n_ranks = (comm.Get_rank(), comm.Get_size()) if comm is not None else (0, 1)
     constants = line_constants(transition=transition)
     dv = float(spectra.velocity[1] - spectra.velocity[0])
     noise = np.full(len(spectra.velocity), 1.0 / config.absorption_snr)
-    fitted = [
+    fitted_here = [
         fit_sightline(
             flux=flux,
             noise=noise,
@@ -687,8 +698,9 @@ def _fit_spectra(*, spectra: SightlineSpectra, transition: Transition, config: O
             max_components=config.absorption_voigt_max_components,
             chisq_factor=config.absorption_voigt_chisq_factor,
         )
-        for flux in spectra.flux
+        for flux in spectra.flux[rank::n_ranks]
     ]
+    fitted = _gather_sightlines(fitted_here=fitted_here, n_sightlines=len(spectra.flux), comm=comm)
     components = np.concatenate([line_list.components for line_list in fitted])
     return SightlineLineLists(
         components=components,
@@ -721,3 +733,19 @@ def _b_bounds(*, bounds: list[float], line: LineConstants) -> tuple[float, float
     if bounds[0] == 0.0:
         return (line.b_0 * math.sqrt(B_FLOOR_TEMPERATURE), float(bounds[1]))
     return (float(bounds[0]), float(bounds[1]))
+
+
+def _gather_sightlines(*, fitted_here: list[LineList], n_sightlines: int, comm: Comm | None) -> list[LineList]:
+    """
+
+    Collects the line lists fitted on every rank, each of which fitted every n_ranks-th sightline from its own rank,
+    back into sightline order on every rank.
+
+    """
+    if comm is None or comm.Get_size() == 1:
+        return fitted_here
+    fitted: list[LineList] = [None] * n_sightlines
+    n_ranks = comm.Get_size()
+    for rank, from_rank in enumerate(comm.allgather(fitted_here)):
+        fitted[rank::n_ranks] = from_rank
+    return fitted
