@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 # other packages
 import numpy as np
+from numba import njit
 from scipy.ndimage import convolve1d, gaussian_filter1d
 from scipy.optimize import least_squares
 
@@ -169,6 +170,20 @@ def find_absorption_regions(*, flux: np.ndarray, noise: np.ndarray, n_sigma: flo
     return merge_regions(starts=starts[significant], ends=ends[significant], n_pixels=n_pixels)
 
 
+@njit(cache=True)
+def _component_tau_into(tau_row, log_column, b, v, xsec, gamma, dv):
+    """
+
+    Writes the optical depth of one component into tau_row, deposited as in component_tau.
+
+    """
+    column = 10.0**log_column
+    tau_row[:] = 0.0
+    half_width = profile_half_width(column, b, xsec, gamma)
+    deposit_line(tau_row, np.zeros((0, tau_row.shape[0])), np.zeros(0), column, v, b, gamma, dv, half_width)
+    tau_row *= xsec / dv
+
+
 def component_tau(
     *, log_column: float, b: float, v: float, line: LineConstants, n_pixels: int, dv: float
 ) -> np.ndarray:
@@ -179,11 +194,9 @@ def component_tau(
     absorption_computations.deposit_line).
 
     """
-    column = 10.0**log_column
-    tau = np.zeros(n_pixels)
-    half_width = profile_half_width(column, b, line.xsec, line.gamma)
-    deposit_line(tau, np.zeros((0, n_pixels)), np.zeros(0), column, v, b, line.gamma, dv, half_width)
-    return tau * (line.xsec / dv)
+    tau = np.empty(n_pixels)
+    _component_tau_into(tau, log_column, b, v, line.xsec, line.gamma, dv)
+    return tau
 
 
 def saturated_components(
@@ -202,6 +215,58 @@ def saturated_components(
     )
 
 
+@njit(cache=True)
+def _model_tau(components, xsec, gamma, n_pixels, dv):
+    """
+
+    Summed optical depth of the components (rows of log10 N, b, v)
+
+    """
+    tau = np.zeros(n_pixels)
+    single = np.empty(n_pixels)
+    for i in range(components.shape[0]):
+        _component_tau_into(single, components[i, 0], components[i, 1], components[i, 2], xsec, gamma, dv)
+        tau += single
+    return tau
+
+
+@njit(cache=True)
+def _model_tau_derivatives(components, xsec, gamma, n_pixels, dv, step):
+    """
+
+    Derivatives of the model with respect to every parameter in the order of components.ravel().
+
+    With F = exp(-tau), dF/dp = -F dtau/dp, where
+
+        dtau/dlog 10 N = ln(10) tau; dtau/db and dtau/dv via central differences.
+
+    The LSF convolution is linear, so the derivatives are convolved with the same kernel as the model.
+
+    """
+    n_components = components.shape[0]
+    tau = np.zeros(n_pixels)
+    derivatives = np.empty((3 * n_components, n_pixels))
+    plus = np.empty(n_pixels)
+    minus = np.empty(n_pixels)
+    for i in range(n_components):
+        log_column, b, v = components[i, 0], components[i, 1], components[i, 2]
+
+        _component_tau_into(derivatives[3 * i], log_column, b, v, xsec, gamma, dv)
+        tau += derivatives[3 * i]
+        derivatives[3 * i] = math.log(10.0) * derivatives[3 * i]
+
+        h_b = step * b
+        _component_tau_into(plus, log_column, b + h_b, v, xsec, gamma, dv)
+        _component_tau_into(minus, log_column, b - h_b, v, xsec, gamma, dv)
+        derivatives[3 * i + 1] = (plus - minus) / (2.0 * h_b)
+
+        h_v = step * dv
+        _component_tau_into(plus, log_column, b, v + h_v, xsec, gamma, dv)
+        _component_tau_into(minus, log_column, b, v - h_v, xsec, gamma, dv)
+        derivatives[3 * i + 2] = (plus - minus) / (2.0 * h_v)
+    return tau, derivatives
+
+
 def model_flux(
     *, components: np.ndarray, line: LineConstants, n_pixels: int, dv: float, kernel: np.ndarray
 ) -> np.ndarray:
@@ -211,41 +276,28 @@ def model_flux(
     convolved with the LSF kernel.
 
     """
-    tau = np.zeros(n_pixels)
-    for log_column, b, v in components:
-        tau += component_tau(log_column=log_column, b=b, v=v, line=line, n_pixels=n_pixels, dv=dv)
+    tau = _model_tau(np.ascontiguousarray(components, dtype=np.float64), line.xsec, line.gamma, n_pixels, dv)
     return apply_lsf(flux=np.exp(-tau)[None, :], kernel=kernel)[0]  # works on rows, so need to fix with indexing
 
 
 def model_derivatives(*, spectrum: SpectrumToFit, components: np.ndarray) -> np.ndarray:
     """
 
-    Derivatives of the model with respet to every parameter in the order of components.ravel().
+    Wrapper for derivatives of the model with respect to every parameter in the order of components.ravel().
 
-    With F = exp(-tau), dF/dp = -F dtau/dp, where
-
-        dtau/dlog 10 N = ln(10) tau; dtau/db and dtau/dv via central differences.
-
-    The LSF convolution is linear, so the derivatives are convolved with the same kernel as the model.
+    F = exp(-tau), dF/dp = -F dtau/dp.
 
     """
-    grid = {"line": spectrum.line, "n_pixels": spectrum.n_pixels, "dv": spectrum.dv}
-    taus = np.array([component_tau(log_column=c, b=b, v=v, **grid) for c, b, v in components])
-    transmitted = np.exp(-taus.sum(axis=0))
-
-    tau_derivatives = np.empty((3 * len(components), spectrum.n_pixels))
-    for i, (log_column, b, v) in enumerate(components):
-        h_b, h_v = DERIVATIVE_STEP * b, DERIVATIVE_STEP * spectrum.dv
-        tau_derivatives[3 * i] = np.log(10.0) * taus[i]
-        tau_derivatives[3 * i + 1] = (
-            component_tau(log_column=log_column, b=b + h_b, v=v, **grid)
-            - component_tau(log_column=log_column, b=b - h_b, v=v, **grid)
-        ) / (2.0 * h_b)
-        tau_derivatives[3 * i + 2] = (
-            component_tau(log_column=log_column, b=b, v=v + h_v, **grid)
-            - component_tau(log_column=log_column, b=b, v=v - h_v, **grid)
-        ) / (2.0 * h_v)
-    return apply_lsf(flux=-transmitted * tau_derivatives, kernel=spectrum.kernel)
+    line = spectrum.line
+    tau, tau_derivatives = _model_tau_derivatives(
+        np.ascontiguousarray(components, dtype=np.float64),
+        line.xsec,
+        line.gamma,
+        spectrum.n_pixels,
+        spectrum.dv,
+        DERIVATIVE_STEP,
+    )
+    return apply_lsf(flux=-np.exp(-tau) * tau_derivatives, kernel=spectrum.kernel)
 
 
 def component_errors(*, jacobian: np.ndarray) -> np.ndarray:
@@ -257,9 +309,11 @@ def component_errors(*, jacobian: np.ndarray) -> np.ndarray:
     than pixels.
 
     """
-    n_parameters = jacobian.shape[1]
+    n_pixels, n_parameters = jacobian.shape
     try:
-        _, singular, v_t = np.linalg.svd(jacobian, full_matrices=True)
+        # full matrix is needed only if there are more parameters than there are pixels
+        # otherwise, discard to improve performance
+        _, singular, v_t = np.linalg.svd(jacobian, full_matrices=n_parameters > n_pixels)
     except np.linalg.LinAlgError:
         return np.full(n_parameters, np.nan)
     singular = np.concatenate((singular, np.zeros(n_parameters - len(singular))))  # missing directions: 0
