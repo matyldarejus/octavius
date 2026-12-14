@@ -164,6 +164,10 @@ class OctaviusAnalyser:
         constants: OctaviusConstants,
         internals: Internals,
     ) -> None:
+        from ..run_octavius import get_mpi_communicator
+
+        self._comm = get_mpi_communicator()
+        rank = self._comm.Get_rank() if self._comm is not None else 0
 
         self._reader = reader
         self._catalogue = catalogue
@@ -172,7 +176,7 @@ class OctaviusAnalyser:
         self._internals = internals
 
         numba.set_num_threads(config.cores_per_rank)
-        configure_logger(snapshot_path=config.snapshot_path.stem, rank=0, output_level=config.terminal_output_level)
+        configure_logger(snapshot_path=config.snapshot_path.stem, rank=rank, output_level=config.terminal_output_level)
 
         self._collections: dict[str, GroupCollection] = {}
         if catalogue.galaxies is not None:
@@ -411,7 +415,6 @@ class OctaviusAnalyser:
         from ..line_absorption.absorption_helpers import LOS_AXIS_IDX, SampleEntries
         from ..line_absorption.absorption_output import absorption_output_path, write_absorption_spectra
         from ..line_absorption.voigt_fitting import run_voigt_fitting
-        from ..run_octavius import get_mpi_communicator
 
         # the reader's snapshot may override the config's, and the remaining direct snapshot reads use the config
         config = replace(self._config, snapshot_path=self._reader.snapshot_path)
@@ -442,16 +445,15 @@ class OctaviusAnalyser:
         results = run_absorption(config=config, reader=self._reader, catalogue=self._catalogue, entries=entries)
 
         # optionally run the fitter
-        comm = get_mpi_communicator()
         line_lists = (
-            run_voigt_fitting(config=config, results=results, comm=comm) if config.absorption_voigt_fit else None
+            run_voigt_fitting(config=config, results=results, comm=self._comm) if config.absorption_voigt_fit else None
         )
 
         if path is None:
             path = absorption_output_path(
                 snapshot_path=self._reader.snapshot_path, output_dir=self._catalogue._cat.parent
             )
-        if comm is None or comm.Get_rank() == 0:
+        if self._comm is None or self._comm.Get_rank() == 0:
             write_absorption_spectra(
                 path=path,
                 results=results,
