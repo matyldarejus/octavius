@@ -21,7 +21,7 @@ import numpy as np
 from astropy.constants import codata2022 as codata
 
 # internal imports
-from ..log import get_logger
+from ..log import SAME_ON_ALL_RANKS, get_logger
 
 logger = get_logger()
 
@@ -134,7 +134,7 @@ def _table_redshifts(*, table_dir: Path, pattern: str) -> dict[float, Path]:
     for path in sorted(table_dir.iterdir()):
         if name.fullmatch(path.name):
             if path.stat().st_size == 0:
-                logger.warning(f"Skipping empty ion table {path.name}.")
+                logger.warning(f"Skipping empty ion table {path.name}.", extra=SAME_ON_ALL_RANKS)
                 continue
             with path.open() as f:
                 redshift, _ = _parse_header(f.readline())
